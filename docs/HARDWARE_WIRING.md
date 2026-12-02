@@ -8,9 +8,9 @@ The Semtech SX1278 (AI-Thinker RA-02) communicates with the ESP32 DevKit V1 via 
 |---|---|---|
 | **VCC** | **3V3** | **Power Supply (+3.3V DC ONLY). NEVER CONNECT TO 5V!** |
 | **GND** | **GND** | Common Ground |
-| **SCK** | **GPIO 18** | VSPI Serial Clock |
-| **MISO** | **GPIO 19** | VSPI Master In Slave Out |
-| **MOSI** | **GPIO 23** | VSPI Master Out Slave In |
+| **SCK** | **GPIO 27** | VSPI Serial Clock (remapped from GPIO 18) |
+| **MISO** | **GPIO 25** | VSPI Master In Slave Out (remapped from GPIO 19) |
+| **MOSI** | **GPIO 33** | VSPI Master Out Slave In (remapped from GPIO 23) |
 | **NSS / CS** | **GPIO 5** | VSPI Chip Select (Active Low) |
 | **RESET** | **GPIO 14** | Module Hardware Reset (Active Low) |
 | **DIO0** | **GPIO 26** | Packet RX / TX Done Interrupt Line |

@@ -69,7 +69,7 @@ The architecture partitions responsibilities cleanly between the high-compute mo
 |  +---------------------------------------------------------------------------------+  |
 +------------------------------------------+--------------------------------------------+
                                            |
-                                           | Hardware SPI Bus (GPIO 18, 19, 23, 5, 14, 26)
+                                           | Hardware SPI Bus (GPIO 27, 25, 33, 5, 14, 26)
                                            v
 +---------------------------------------------------------------------------------------+
 |                                     RF PHY TIER                                       |
@@ -140,9 +140,9 @@ The architecture partitions responsibilities cleanly between the high-compute mo
        |                                    |
        |            [3.3V OUT] -------------+---------> VCC (3.3V ONLY!)
        |                 [GND] -------------+---------> GND
-       |        [GPIO 18/SCK]  -------------+---------> SCK
-       |        [GPIO 19/MISO] <------------+---------- MISO
-       |        [GPIO 23/MOSI] -------------+---------> MOSI
+       |        [GPIO 27/SCK]  -------------+---------> SCK
+       |        [GPIO 25/MISO] <------------+---------- MISO
+       |        [GPIO 33/MOSI] -------------+---------> MOSI
        |        [GPIO 5/NSS]   -------------+---------> NSS / CS
        |        [GPIO 14/RST]  -------------+---------> RESET
        |        [GPIO 26/DIO0] <------------+---------- DIO0
@@ -160,9 +160,9 @@ The architecture partitions responsibilities cleanly between the high-compute mo
 |---|---|---|
 | **VCC** | **3V3** | **+3.3V DC (CRITICAL: Connecting to 5V will destroy the SX1278!)** |
 | **GND** | **GND** | Common Ground Reference |
-| **SCK** | **GPIO 18** | Hardware VSPI Serial Clock |
-| **MISO** | **GPIO 19** | Hardware VSPI Master-In-Slave-Out |
-| **MOSI** | **GPIO 23** | Hardware VSPI Master-Out-Slave-In |
+| **SCK** | **GPIO 27** | Hardware VSPI Serial Clock |
+| **MISO** | **GPIO 25** | Hardware VSPI Master-In-Slave-Out |
+| **MOSI** | **GPIO 33** | Hardware VSPI Master-Out-Slave-In |
 | **NSS / CS** | **GPIO 5** | SPI Chip Select (Active Low) |
 | **RESET** | **GPIO 14** | Hardware Radio Reset (Active Low) |
 | **DIO0** | **GPIO 26** | Hardware RX/TX Done Interrupt Line |

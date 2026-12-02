@@ -5,9 +5,9 @@
 // =============================================================================
 // MESH-X HARDWARE PIN ASSIGNMENTS (ESP32 DevKit V1 + SX1278 RA-02)
 // =============================================================================
-#define LORA_SCK       18   // VSPI SCK
-#define LORA_MISO      19   // VSPI MISO
-#define LORA_MOSI      23   // VSPI MOSI
+#define LORA_SCK       27   // VSPI SCK (remapped via GPIO Matrix from damaged GPIO 18)
+#define LORA_MISO      25   // VSPI MISO (remapped via GPIO Matrix from damaged GPIO 19)
+#define LORA_MOSI      33   // VSPI MOSI (remapped via GPIO Matrix from damaged GPIO 23)
 #define LORA_CS        5    // VSPI Chip Select (NSS)
 #define LORA_RST       14   // SX1278 Reset
 #define LORA_DIO0      26   // Packet RX/TX Done Interrupt Line

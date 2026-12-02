@@ -25,11 +25,11 @@ Connect the ESP32 DevKit V1 to the SX1278 RA-02 module according to the followin
  │           3.3V ├────────────┤ VCC (3.3V ONLY!)     │
  │            GND ├────────────┤ GND                  │
  │          GPIO5 ├────────────┤ NSS / CS (Chip Select│
- │         GPIO18 ├────────────┤ SCK (SPI Clock)      │
- │         GPIO19 ├────────────┤ MISO (Master In)     │
- │         GPIO23 ├────────────┤ MOSI (Master Out)    │
+ │         GPIO27 ├────────────┤ SCK (SPI Clock)      │
+ │         GPIO25 ├────────────┤ MISO (Master In)     │
+ │         GPIO33 ├────────────┤ MOSI (Master Out)    │
  │         GPIO14 ├────────────┤ RST (Reset)          │
- │          GPIO2 ├────────────┤ DIO0 (Interrupt)     │
+ │         GPIO26 ├────────────┤ DIO0 (Interrupt)     │
  └────────────────┘            └──────────────────────┘
 ```
 

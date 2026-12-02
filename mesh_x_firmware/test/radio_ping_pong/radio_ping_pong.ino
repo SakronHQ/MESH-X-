@@ -100,23 +100,25 @@ void setup() {
     Serial.println(F("[SUCCESS] Silicon Version 0x12 verified! SPI wiring is valid."));
   } else if (chipVersion == 0x00 || chipVersion == 0xFF) {
     Serial.println(F("[CRITICAL ERROR] SPI communication failed! Value is 0x00 or 0xFF."));
-    Serial.println(F("  Check your wiring: SCK=18, MISO=19, MOSI=23, CS=5, 3V3 power, GND."));
+    Serial.printf("  Check your wiring: SCK=%d, MISO=%d, MOSI=%d, CS=%d, 3V3 power, GND.\n", LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
   } else {
     Serial.printf("[WARNING] Unexpected chip version: 0x%02X (expected 0x12 for SX1278)\n", chipVersion);
   }
 
   // 3. Initialize RadioLib with MESH-X parameters
   Serial.print(F("[INIT] Initializing SX1278 radio transceiver... "));
-  int16_t state = radio.begin(
-    LORA_FREQ,
-    LORA_BW,
-    LORA_SF,
-    LORA_CR,
-    LORA_SYNC_WORD,
-    LORA_TX_POWER,
-    LORA_PREAMBLE_LEN,
-    LORA_GAIN
-  );
+  ConfigLoRa_t loraCfg;
+  loraCfg.frequency = RADIOLIB_UNIT_MEGA_FLT(LORA_FREQ);
+  loraCfg.bandwidth = RADIOLIB_UNIT_KILO_FLT(LORA_BW);
+  loraCfg.spreadingFactor = LORA_SF;
+  loraCfg.codingRate = LORA_CR;
+  loraCfg.syncWord = LORA_SYNC_WORD;
+  loraCfg.power = LORA_TX_POWER;
+  loraCfg.preambleLength = LORA_PREAMBLE_LEN;
+  int16_t state = radio.begin(loraCfg);
+  if (state == RADIOLIB_ERR_NONE && LORA_GAIN != 0) {
+    radio.setGain(LORA_GAIN);
+  }
 
   if (state == RADIOLIB_ERR_NONE) {
     Serial.println(F("SUCCESS!"));

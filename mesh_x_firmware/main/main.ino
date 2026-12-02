@@ -24,9 +24,17 @@
 #include "../src/mesh_x_ble.h"
 #include "../src/mesh_router.h"
 
+// Optional real-time 3.3V rail probe: wire 3V3 -> GPIO 34 to monitor voltage/brownouts
+#define V33_PROBE_PIN 34
+
 // RadioLib SX1278 Module
 SX1278 radio = new Module(LORA_CS, LORA_DIO0, LORA_RST);
 bool g_radioInitialized = false;
+bool g_spiOk = false;
+bool g_rstOk = false;
+bool g_dio0Ok = false;
+uint8_t g_regVersion = 0;
+int16_t g_radioInitCode = RADIOLIB_ERR_UNKNOWN;
 
 // BLE Server instance
 MeshXBLE ble;
@@ -39,6 +47,7 @@ uint32_t g_localNodeId = 0;
 volatile bool g_radioDio0Triggered = false;
 uint32_t g_lastTelemetryTime = 0;
 uint32_t g_lastAnnounceTime = 0;
+uint32_t g_lastStatusTime = 0;
 
 // Thread-safe outbound TX & RadioConfig queues (Core 0 BLE -> Core 1 LoRa loop)
 #define TX_QUEUE_SIZE 8
@@ -118,22 +127,41 @@ void onRadioDio0(void) {
   g_radioDio0Triggered = true;
 }
 
+int readRail3v3Mv() {
+  return analogReadMilliVolts(V33_PROBE_PIN);
+}
+
 // Transmit an over-the-air raw buffer (MUST only be called from Core 1 loop())
 bool transmitOtaBuffer(const uint8_t* buffer, size_t totalLen) {
-  if (!g_radioInitialized) return false;
+  if (!g_radioInitialized) {
+    Serial.println(F("[RADIO TX SKIP] Radio not connected/initialized (check pins/3.3V)."));
+    return false;
+  }
+  int idleMv = readRail3v3Mv();
+  int txMinMv = idleMv;
   radio.standby();
   g_radioDio0Triggered = false;
   int16_t state = radio.startTransmit((uint8_t*)buffer, totalLen);
   bool success = false;
   if (state == RADIOLIB_ERR_NONE) {
     uint32_t startMs = millis();
+    bool sampledTx = false;
     // 4500ms timeout safely covers worst-case SF12 long-payload Time-on-Air
     while (!g_radioDio0Triggered && (millis() - startMs < 4500)) {
+      if (!sampledTx && (millis() - startMs >= 10)) {
+        sampledTx = true;
+        txMinMv = readRail3v3Mv();
+      }
       yield();
     }
     success = g_radioDio0Triggered;
-    if (!success) {
-      Serial.println(F("[RADIO TX WARN] TX timeout (DIO0 interrupt not received)."));
+    if (idleMv >= 2950 && txMinMv < 2900) {
+      Serial.printf("[PWR WARN] 3.3V sagged during LoRa TX: %d mV -> %d mV!\n", idleMv, txMinMv);
+    }
+    if (success) {
+      Serial.printf("[RADIO TX OK] Sent %u bytes over LoRa.\n", (unsigned int)totalLen);
+    } else {
+      Serial.println(F("[RADIO TX WARN] TX timeout (DIO0 interrupt not received - check GPIO 26)."));
     }
   } else {
     Serial.printf("[RADIO TX ERR] startTransmit code: %d\n", state);
@@ -364,21 +392,21 @@ void applyPendingRadioConfig() {
 
   if (!hasCfg || !g_radioInitialized) return;
 
-  float newFreq = (float)cfg.freqKhz / 1000.0f;
-  float newBw = (float)cfg.bwKhz;
+  uint32_t newFreqHz = cfg.freqKhz * 1000UL;
+  uint32_t newBwHz = (uint32_t)cfg.bwKhz * 1000UL;
   uint8_t newSf = cfg.sf;
   uint8_t newCr = cfg.cr;
   int8_t newPower = cfg.txPower;
 
   Serial.printf("[RADIO CFG] Reconfiguring LoRa: Freq: %.3f MHz, SF%u, BW %.1fkHz, CR 4/%u, Power: %d dBm\n",
-    newFreq, (unsigned int)newSf, newBw, (unsigned int)newCr, (int)newPower);
+    (float)cfg.freqKhz / 1000.0f, (unsigned int)newSf, (float)cfg.bwKhz, (unsigned int)newCr, (int)newPower);
 
   radio.standby();
-  int16_t state = radio.setFrequency(newFreq);
+  int16_t state = radio.setFrequency(newFreqHz);
   if (state != RADIOLIB_ERR_NONE) Serial.printf("[RADIO CFG ERR] setFrequency failed: %d\n", state);
   state = radio.setSpreadingFactor(newSf);
   if (state != RADIOLIB_ERR_NONE) Serial.printf("[RADIO CFG ERR] setSpreadingFactor failed: %d\n", state);
-  state = radio.setBandwidth(newBw);
+  state = radio.setBandwidth(newBwHz);
   if (state != RADIOLIB_ERR_NONE) Serial.printf("[RADIO CFG ERR] setBandwidth failed: %d\n", state);
   state = radio.setCodingRate(newCr);
   if (state != RADIOLIB_ERR_NONE) Serial.printf("[RADIO CFG ERR] setCodingRate failed: %d\n", state);
@@ -401,6 +429,127 @@ void onMobileRadioConfigSubmitted(const uint8_t* payload, size_t len) {
   portEXIT_CRITICAL(&g_txMux);
 }
 
+uint8_t readSxReg(uint8_t reg) {
+  SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(LORA_CS, LOW);
+  SPI.transfer(reg & 0x7F);
+  uint8_t val = SPI.transfer(0x00);
+  digitalWrite(LORA_CS, HIGH);
+  SPI.endTransaction();
+  return val;
+}
+
+void writeSxReg(uint8_t reg, uint8_t val) {
+  SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(LORA_CS, LOW);
+  SPI.transfer(reg | 0x80);
+  SPI.transfer(val);
+  digitalWrite(LORA_CS, HIGH);
+  SPI.endTransaction();
+}
+
+void initRadioAndCheckPins() {
+  g_spiOk = false;
+  g_rstOk = false;
+  g_dio0Ok = false;
+
+  pinMode(LORA_CS, OUTPUT);
+  digitalWrite(LORA_CS, HIGH);
+  pinMode(LORA_RST, OUTPUT);
+  digitalWrite(LORA_RST, LOW);
+  delay(2);
+  digitalWrite(LORA_RST, HIGH);
+  delay(6);
+
+  SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
+  g_regVersion = readSxReg(0x42);
+  g_spiOk = (g_regVersion == 0x12);
+
+  if (g_spiOk) {
+    // ponytail: probe RegFrfLsb (0x08, reset=0x00) to isolate RST wire before radio.begin()
+    writeSxReg(0x08, 0xAA);
+    bool wrote = (readSxReg(0x08) == 0xAA);
+    digitalWrite(LORA_RST, LOW);
+    delay(2);
+    digitalWrite(LORA_RST, HIGH);
+    delay(6);
+    g_rstOk = wrote && (readSxReg(0x08) == 0x00);
+  }
+
+  // RadioLib 8.x uses ConfigLoRa_t with frequency and bandwidth in Hz
+  ConfigLoRa_t loraCfg;
+  loraCfg.frequency = RADIOLIB_UNIT_MEGA_FLT(LORA_FREQ);
+  loraCfg.bandwidth = RADIOLIB_UNIT_KILO_FLT(LORA_BW);
+  loraCfg.spreadingFactor = LORA_SF;
+  loraCfg.codingRate = LORA_CR;
+  loraCfg.syncWord = LORA_SYNC_WORD;
+  loraCfg.power = LORA_TX_POWER;
+  loraCfg.preambleLength = LORA_PREAMBLE_LEN;
+  g_radioInitCode = radio.begin(loraCfg);
+  if (g_radioInitCode == RADIOLIB_ERR_NONE && LORA_GAIN != 0) {
+    radio.setGain(LORA_GAIN);
+  }
+
+  if (g_radioInitCode == RADIOLIB_ERR_NONE) {
+    g_radioInitialized = true;
+    // SX1278 drives DIO0 LOW in standby; internal pullup reads HIGH only if wire is floating
+    pinMode(LORA_DIO0, INPUT_PULLUP);
+    delayMicroseconds(50);
+    g_dio0Ok = (digitalRead(LORA_DIO0) == LOW);
+    pinMode(LORA_DIO0, INPUT);
+
+    radio.setDio0Action(onRadioDio0, RISING);
+    radio.startReceive();
+  } else {
+    g_radioInitialized = false;
+  }
+}
+
+void printHardwareDiag() {
+  int v33Mv = readRail3v3Mv();
+  const char* v33State = (v33Mv >= 2950) ? "OK" : ((v33Mv >= 2400) ? "LOW/BROWNOUT" : "NOT WIRED/LOW (wire 3V3->GPIO34)");
+
+  Serial.println(F("---------------- HARDWARE DIAGNOSTICS ------------------"));
+  Serial.printf("Pins Config : SCK=%d, MISO=%d, MOSI=%d, CS=%d, RST=%d, DIO0=%d\n",
+    LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS, LORA_RST, LORA_DIO0);
+  Serial.printf("3.3V Probe  : %d mV [%s] (GPIO%d)\n", v33Mv, v33State, V33_PROBE_PIN);
+  Serial.printf("SPI Bus     : %s (RegVersion=0x%02X, expected 0x12)\n",
+    g_spiOk ? "OK [SCK/MISO/MOSI/CS + 3.3V]" : "FAIL [Check SCK/MISO/MOSI/CS/3.3V/GND]",
+    g_regVersion);
+  Serial.printf("RST  (GPIO%d): %s\n", LORA_RST,
+    !g_spiOk ? "UNKNOWN (SPI failed)" : (g_rstOk ? "OK (Hardware reset verified)" : "FAIL (No reset response)"));
+  Serial.printf("DIO0 (GPIO%d): %s\n", LORA_DIO0,
+    !g_radioInitialized ? "UNKNOWN (Radio not init)" : (g_dio0Ok ? "OK (Driven LOW by SX1278)" : "FAIL (Floating/disconnected)"));
+  Serial.printf("LoRa Radio  : %s (code %d)\n",
+    g_radioInitialized ? "CONNECTED" : "DISCONNECTED", g_radioInitCode);
+  Serial.printf("BLE Server  : %s\n", ble.isConnected() ? "CLIENT CONNECTED" : "ADVERTISING");
+  Serial.println(F("Commands    : '?' diag | 'r' re-init radio | 'p' ESP32 GPIO pull test"));
+  Serial.println(F("--------------------------------------------------------"));
+}
+
+void runGpioPullTest() {
+  const struct { const char* name; uint8_t pin; } pins[] = {
+    {"SCK ", LORA_SCK}, {"MISO", LORA_MISO}, {"MOSI", LORA_MOSI},
+    {"CS  ", LORA_CS},  {"RST ", LORA_RST},  {"DIO0", LORA_DIO0}
+  };
+  Serial.println(F("--- ESP32 GPIO PULL TEST (detects shorted/stuck pins) ---"));
+  SPI.end();
+  pinMode(LORA_CS, INPUT_PULLUP); // keep SX1278 deselected if attached
+  for (const auto& p : pins) {
+    pinMode(p.pin, INPUT_PULLUP);
+    delayMicroseconds(50);
+    int hi = digitalRead(p.pin);
+    pinMode(p.pin, INPUT_PULLDOWN);
+    delayMicroseconds(50);
+    int lo = digitalRead(p.pin);
+    pinMode(p.pin, INPUT);
+    const char* res = (hi == 1 && lo == 0) ? "OK" : ((hi == 0 && lo == 0) ? "HELD LOW (GND/SX1278)" : "HELD HIGH (3V3/FAULT)");
+    Serial.printf("  %s (GPIO%02d): pullUp=%d pullDn=%d -> %s\n", p.name, p.pin, hi, lo, res);
+  }
+  initRadioAndCheckPins();
+  printHardwareDiag();
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -415,30 +564,17 @@ void setup() {
   Serial.printf("Local Node ID    : 0x%08X (MESH-X-%06X)\n", (unsigned int)g_localNodeId, (unsigned int)(g_localNodeId & 0xFFFFFF));
   Serial.printf("LoRa Frequency   : %.3f MHz (SF%d, BW %.1fkHz)\n", LORA_FREQ, LORA_SF, LORA_BW);
 
-  // 2. Initialize VSPI and SX1278
-  SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
-  int16_t radioState = radio.begin(
-    LORA_FREQ, LORA_BW, LORA_SF, LORA_CR,
-    LORA_SYNC_WORD, LORA_TX_POWER, LORA_PREAMBLE_LEN, LORA_GAIN
-  );
-
-  if (radioState == RADIOLIB_ERR_NONE) {
-    g_radioInitialized = true;
-    Serial.println(F("[INIT] SX1278 LoRa transceiver initialized successfully."));
-  } else {
-    g_radioInitialized = false;
-    Serial.printf("[INIT WARN] SX1278 init returned code %d. Verify SPI wiring & 3.3V.\n", radioState);
-  }
-
-  radio.setDio0Action(onRadioDio0, RISING);
-  radio.startReceive();
+  // 2. Initialize VSPI, check SPI/RST/DIO0 pins, and init SX1278
+  initRadioAndCheckPins();
 
   // 3. Initialize BLE GATT Server
   ble.onMessageSubmitted(onMobileMessageSubmitted);
   ble.onSosSubmitted(onMobileSosSubmitted);
   ble.onRadioConfigSubmitted(onMobileRadioConfigSubmitted);
   ble.begin(g_localNodeId, "1.4.0");
-  Serial.println(F("[INIT] BLE, LoRa Radio and Mesh Router initialized (Phase 7 SOS Active).\n"));
+
+  printHardwareDiag();
+  Serial.println(F("[INIT] Ready. Send '?' diag | 'r' re-init | 'p' pin test.\n"));
 }
 
 void loop() {
@@ -550,19 +686,53 @@ void loop() {
     }
   }
 
+  // Drain Serial input for live diagnostics ('?' diag | 'r' re-init | 'p' pin test)
+  if (Serial.available()) {
+    char cmd = 0;
+    while (Serial.available()) {
+      char c = Serial.read();
+      if (c != '\r' && c != '\n' && c != ' ') cmd = c;
+    }
+    if (cmd == 'r' || cmd == 'R') {
+      Serial.println(F("[CMD] Re-initializing SX1278 & checking pins..."));
+      initRadioAndCheckPins();
+      printHardwareDiag();
+    } else if (cmd == 'p' || cmd == 'P') {
+      runGpioPullTest();
+    } else {
+      printHardwareDiag();
+    }
+  }
+
   // Periodic Telemetry update to BLE (every 4 seconds)
   if (millis() - g_lastTelemetryTime >= 4000) {
     g_lastTelemetryTime = millis();
-    int rssi = (int)radio.getRSSI();
-    float snr = radio.getSNR();
+    int rssi = g_radioInitialized ? (int)radio.getRSSI() : 0;
+    float snr = g_radioInitialized ? radio.getSNR() : 0.0f;
     uint32_t batteryMv = 4120; // Nominal 4.12V LiPo battery
     ble.updateTelemetry(rssi, snr, (uint32_t)g_router.getNeighborCount(), millis() / 1000, batteryMv);
+  }
+
+  // Periodic 1-line Serial Monitor heartbeat (every 12 seconds)
+  if (millis() - g_lastStatusTime >= 12000) {
+    g_lastStatusTime = millis();
+    Serial.printf("[STATUS] Radio:%s | 3V3:%dmV | Pins SPI:%s RST:%s DIO0:%s | BLE:%s | Neighbors:%u | Up:%lus\n",
+      g_radioInitialized ? "OK" : "DISCONNECTED",
+      readRail3v3Mv(),
+      g_spiOk ? "OK" : "FAIL",
+      g_rstOk ? "OK" : "FAIL",
+      g_dio0Ok ? "OK" : "FAIL",
+      ble.isConnected() ? "Connected" : "Advertising",
+      (unsigned int)g_router.getNeighborCount(),
+      (unsigned long)(millis() / 1000));
   }
 
   // Periodic Mesh Presence Announcement (every 60 seconds)
   if (millis() - g_lastAnnounceTime >= 60000) {
     g_lastAnnounceTime = millis();
-    sendNodeAnnounce();
+    if (g_radioInitialized) {
+      sendNodeAnnounce();
+    }
   }
 
   yield();

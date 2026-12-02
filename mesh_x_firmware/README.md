@@ -5,7 +5,7 @@ This directory contains the C/C++ firmware for ESP32 DevKit V1 microcontrollers 
 ## Target Hardware
 - **MCU**: ESP32 DevKit V1 (ESP-WROOM-32)
 - **Radio**: Semtech SX1278 (AI-Thinker RA-02, 433 MHz)
-- **SPI Interface**: VSPI (SCK 18, MISO 19, MOSI 23, CS 5, RST 14, DIO0 26)
+- **SPI Interface**: VSPI (SCK 27, MISO 25, MOSI 33, CS 5, RST 14, DIO0 26)
 
 ## Toolchain & Build Environment
 - **Core**: `esp32:esp32` (v3.3.8)
