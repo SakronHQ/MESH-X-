@@ -798,18 +798,25 @@ class _ChatConversationScreenState extends ConsumerState<ChatConversationScreen>
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Container(
-                margin: const EdgeInsets.only(bottom: 2),
-                child: IconButton(
-                  icon: const Icon(Icons.add_photo_alternate_rounded),
-                  color: _isSendingImage ? AppColors.textMuted : AppColors.accent,
-                  tooltip: 'Send Micro-Photo',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                  onPressed: _isSendingImage ? null : _showImagePickerSheet,
+              Visibility(
+                visible: false,
+                child: Row(
+                  children: [
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 2),
+                      child: IconButton(
+                        icon: const Icon(Icons.add_photo_alternate_rounded),
+                        color: _isSendingImage ? AppColors.textMuted : AppColors.accent,
+                        tooltip: 'Send Micro-Photo',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                        onPressed: _isSendingImage ? null : _showImagePickerSheet,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                 ),
               ),
-              const SizedBox(width: 4),
               Expanded(
                 child: TextField(
                   controller: _textController,

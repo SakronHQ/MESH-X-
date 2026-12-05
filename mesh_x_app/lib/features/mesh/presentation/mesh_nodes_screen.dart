@@ -7,6 +7,7 @@ import '../../chat/presentation/chat_conversation_screen.dart';
 import '../../device/presentation/ble_controller.dart';
 import '../domain/mesh_node_model.dart';
 import 'key_exchange_dialog.dart';
+import 'mesh_route_simulation_screen.dart';
 import 'widgets/mesh_topology_graph.dart';
 import 'widgets/tactical_radar_map.dart';
 
@@ -58,6 +59,18 @@ class _MeshNodesScreenState extends ConsumerState<MeshNodesScreen> {
             onPressed: () {
               HapticFeedback.selectionClick();
               ref.invalidate(discoveredNodesProvider);
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.play_circle_outline_rounded, size: 22),
+            tooltip: 'Mesh Route Simulation',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const MeshRouteSimulationScreen(),
+                ),
+              );
             },
           ),
           const SizedBox(width: 8),
