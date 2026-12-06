@@ -214,11 +214,7 @@ class BleController extends Notifier<BleState> {
         status: BleConnectionStatus.connected,
         deviceInfo: info,
       );
-
-      // Sync saved radio config (SF/Freq/Power) to ESP32 after connect/reboot
-      try {
-        await _repository.sendRadioConfig(state.radioConfig);
-      } catch (_) {}
+      // ponytail: do not auto-push cached radioConfig on connect; avoids silent BW/SF mismatch with other nodes
     } catch (e) {
       state = state.copyWith(
         status: BleConnectionStatus.error,

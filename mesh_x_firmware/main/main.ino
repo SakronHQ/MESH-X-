@@ -48,6 +48,8 @@ volatile bool g_radioDio0Triggered = false;
 uint32_t g_lastTelemetryTime = 0;
 uint32_t g_lastAnnounceTime = 0;
 uint32_t g_lastStatusTime = 0;
+bool g_wasBleConnected = false;
+uint32_t g_bleSyncAt = 0;
 
 // Thread-safe outbound TX & RadioConfig queues (Core 0 BLE -> Core 1 LoRa loop)
 #define TX_QUEUE_SIZE 8
@@ -574,6 +576,8 @@ void setup() {
   ble.begin(g_localNodeId, "1.4.0");
 
   printHardwareDiag();
+  // Fire first NODE_ANNOUNCE ~5s after boot instead of waiting 60s
+  g_lastAnnounceTime = millis() - 55000;
   Serial.println(F("[INIT] Ready. Send '?' diag | 'r' re-init | 'p' pin test.\n"));
 }
 
@@ -683,6 +687,37 @@ void loop() {
     bool ok = transmitOtaBuffer(txItem.data, txItem.len);
     if (txItem.notifyStatus) {
       ble.sendTxStatusForPacket(0, ok ? TX_STATUS_TRANSMITTED : TX_STATUS_FAILED, txItem.packetId);
+    }
+  }
+
+  // Sync cached mesh neighbors to phone 1.5s after BLE connect (allows GATT notify subscribe)
+  bool bleNow = ble.isConnected();
+  if (bleNow && !g_wasBleConnected) {
+    g_bleSyncAt = millis() + 1500;
+  } else if (!bleNow) {
+    g_bleSyncAt = 0;
+  }
+  g_wasBleConnected = bleNow;
+
+  if (g_bleSyncAt != 0 && (int32_t)(millis() - g_bleSyncAt) >= 0) {
+    g_bleSyncAt = 0;
+    size_t count = g_router.getNeighborCount();
+    const NeighborNode* neighbors = g_router.getNeighbors();
+    for (size_t i = 0; i < count; ++i) {
+      ble.sendNodeDiscovered(
+        neighbors[i].nodeId,
+        neighbors[i].hopDistance,
+        (float)neighbors[i].lastRssi,
+        (float)neighbors[i].lastSnr
+      );
+      delay(20);
+    }
+    if (count > 0) {
+      Serial.printf("[BLE SYNC] Replayed %u discovered neighbor(s) to mobile app.\n", (unsigned int)count);
+    }
+    if (g_radioInitialized) {
+      sendNodeAnnounce();
+      g_lastAnnounceTime = millis();
     }
   }
 
